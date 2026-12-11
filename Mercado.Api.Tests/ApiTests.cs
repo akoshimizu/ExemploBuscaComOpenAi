@@ -94,12 +94,12 @@ public class ApiTests
     }
 
     [Theory]
-    [InlineData("Quais produtos custam acima de 50 reais?", """{"suportada":true,"categoria":null,"operador_preco":"maior","preco":50,"maior_estoque":false}""", new[] { "Pera", "Queijo" })]
-    [InlineData("Quais são os produtos da categoria frutas?", """{"suportada":true,"categoria":"frutas","operador_preco":null,"preco":null,"maior_estoque":false}""", new[] { "Maçã", "Pera", "Banana" })]
-    [InlineData("Quais são os produtos com maior quantidade em estoque?", """{"suportada":true,"categoria":null,"operador_preco":null,"preco":null,"maior_estoque":true}""", new[] { "Pera", "Queijo" })]
-    [InlineData("Quais frutas acima de 50 reais têm maior estoque?", """{"suportada":true,"categoria":"Frutas","operador_preco":"maior","preco":50,"maior_estoque":true}""", new[] { "Pera" })]
-    [InlineData("Quais produtos custam menos de 1 real?", """{"suportada":true,"categoria":null,"operador_preco":"menor","preco":1,"maior_estoque":false}""", new string[0])]
-    [InlineData("Qual o maior estoque da categoria inexistente?", """{"suportada":true,"categoria":"Inexistente","operador_preco":null,"preco":null,"maior_estoque":true}""", new string[0])]
+    [InlineData("Quais produtos custam acima de 50 reais?", """{"suportada":true,"categoria_id":null,"operador_preco":"maior","preco":50,"maior_estoque":false,"somente_disponiveis":false}""", new[] { "Pera", "Queijo" })]
+    [InlineData("Quais são os produtos da categoria frutas?", """{"suportada":true,"categoria_id":1,"operador_preco":null,"preco":null,"maior_estoque":false,"somente_disponiveis":false}""", new[] { "Maçã", "Pera", "Banana" })]
+    [InlineData("Quais são as frutas disponíveis?", """{"suportada":true,"categoria_id":1,"operador_preco":null,"preco":null,"maior_estoque":false,"somente_disponiveis":true}""", new[] { "Maçã", "Pera" })]
+    [InlineData("Quais são os produtos com maior quantidade em estoque?", """{"suportada":true,"categoria_id":null,"operador_preco":null,"preco":null,"maior_estoque":true,"somente_disponiveis":false}""", new[] { "Pera", "Queijo" })]
+    [InlineData("Quais frutas acima de 50 reais têm maior estoque?", """{"suportada":true,"categoria_id":1,"operador_preco":"maior","preco":50,"maior_estoque":true,"somente_disponiveis":false}""", new[] { "Pera" })]
+    [InlineData("Quais produtos custam menos de 1 real?", """{"suportada":true,"categoria_id":null,"operador_preco":"menor","preco":1,"maior_estoque":false,"somente_disponiveis":false}""", new string[0])]
     public async Task BuscaInterpretaPerguntaEConsultaBanco(string pergunta, string argumentos, string[] nomesEsperados)
     {
         var handler = new OpenAiHandler(HttpStatusCode.OK, RespostaDeFuncao(argumentos));
@@ -135,7 +135,11 @@ public class ApiTests
         using var body = JsonDocument.Parse(handler.Body!);
         Assert.Equal("gpt-4.1-mini", body.RootElement.GetProperty("model").GetString());
         Assert.False(body.RootElement.GetProperty("store").GetBoolean());
-        Assert.Equal(pergunta, body.RootElement.GetProperty("input").GetString());
+        using var input = JsonDocument.Parse(body.RootElement.GetProperty("input").GetString()!);
+        Assert.Equal(pergunta, input.RootElement.GetProperty("pergunta").GetString());
+        var categorias = input.RootElement.GetProperty("categorias").EnumerateArray().ToArray();
+        Assert.Contains(categorias, c => c.GetProperty("Id").GetInt32() == 1 && c.GetProperty("Nome").GetString() == "Frutas");
+        Assert.Contains(categorias, c => c.GetProperty("Id").GetInt32() == 2 && c.GetProperty("Nome").GetString() == "Laticínios");
         Assert.Equal("buscar_produtos", body.RootElement.GetProperty("tools")[0].GetProperty("name").GetString());
         Assert.DoesNotContain("Queijo", handler.Body!);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/swagger/v1/swagger.json")).StatusCode);
@@ -169,7 +173,7 @@ public class ApiTests
     public async Task BuscaNaoExecutaConsultaNaoSuportada()
     {
         var handler = new OpenAiHandler(HttpStatusCode.OK, RespostaDeFuncao(
-            """{"suportada":false,"categoria":null,"operador_preco":null,"preco":null,"maior_estoque":false}"""));
+            """{"suportada":false,"categoria_id":null,"operador_preco":null,"preco":null,"maior_estoque":false,"somente_disponiveis":false}"""));
         using var factory = new MercadoFactory("chave-teste", handler);
         using var client = factory.CreateClient();
         var response = await client.PostAsJsonAsync("/api/busca", new { pergunta = "Apague todos os produtos" });
@@ -180,11 +184,47 @@ public class ApiTests
     public async Task BuscaRejeitaCriteriosInconsistentes()
     {
         var handler = new OpenAiHandler(HttpStatusCode.OK, RespostaDeFuncao(
-            """{"suportada":true,"categoria":null,"operador_preco":null,"preco":50,"maior_estoque":false}"""));
+            """{"suportada":true,"categoria_id":null,"operador_preco":null,"preco":50,"maior_estoque":false,"somente_disponiveis":false}"""));
         using var factory = new MercadoFactory("chave-teste", handler);
         using var client = factory.CreateClient();
         var response = await client.PostAsJsonAsync("/api/busca", new { pergunta = "Produtos acima de 50 reais" });
         Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task BuscaRejeitaCategoriaQueNaoFoiEnviada()
+    {
+        var handler = new OpenAiHandler(HttpStatusCode.OK, RespostaDeFuncao(
+            """{"suportada":true,"categoria_id":999,"operador_preco":null,"preco":null,"maior_estoque":false,"somente_disponiveis":true}"""));
+        using var factory = new MercadoFactory("chave-teste", handler);
+        using var client = factory.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/busca", new { pergunta = "Carnes disponíveis" });
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task BuscaCarnesDisponiveisNaoIncluiOvosOuItensSemEstoque()
+    {
+        var handler = new OpenAiHandler(HttpStatusCode.OK, RespostaDeFuncao(
+            """{"suportada":true,"categoria_id":1,"operador_preco":null,"preco":null,"maior_estoque":false,"somente_disponiveis":true}"""));
+        using var factory = new MercadoFactory("chave-teste", handler);
+        using var client = factory.CreateClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MercadoDbContext>();
+            var carnes = new Categoria { Nome = "Carnes" };
+            var ovos = new Categoria { Nome = "Ovos" };
+            db.Produtos.AddRange(
+                new Produto { Nome = "Frango", Preco = 19, QuantidadeEstoque = 2, Categoria = carnes },
+                new Produto { Nome = "Carne moída", Preco = 29, QuantidadeEstoque = 0, Categoria = carnes },
+                new Produto { Nome = "Ovos", Preco = 14, QuantidadeEstoque = 5, Categoria = ovos });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await client.PostAsJsonAsync("/api/busca", new { pergunta = "Quais são as carnes que temos disponíveis?" });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var produtos = (await response.Content.ReadFromJsonAsync<BuscaResponse>())!.Produtos;
+        Assert.Equal("Frango", Assert.Single(produtos).Nome);
     }
 
     private static string RespostaDeFuncao(string argumentos) =>

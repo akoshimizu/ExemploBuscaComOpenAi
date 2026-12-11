@@ -21,6 +21,8 @@ API de estudo em .NET 8 com produtos, categorias e saldo atual de estoque. Utili
 
 Ao iniciar, a API cria o banco caso necessário e aplica as migrations pendentes antes de aceitar requisições. A migration de carga insere 5 categorias e 20 produtos de exemplo somente se ambas as tabelas estiverem vazias; caso alguma já tenha dados, nenhum registro é inserido ou sobrescrito. A carga é aplicada uma única vez: reiniciar a API ou apagar os dados depois não os recria. Reverter essa migration não exclui os registros, pois eles podem ter sido modificados. Caso o banco não esteja acessível ou a conta não tenha permissões suficientes, a inicialização falha.
 
+Uma migration posterior separa os produtos iniciais de "Carnes e ovos" nas categorias "Carnes" e "Ovos". Ela só move produtos que ainda correspondem exatamente aos nomes, preços e estoques da carga inicial e que não tenham duplicatas na categoria original; preserva os demais, assim como a categoria original. Se houver categorias de destino duplicadas, não move produtos para elas. Produtos alterados ou ambíguos precisam ser classificados manualmente usando o CRUD. Reverter a migration não desfaz essa classificação, pois os dados podem ter sido alterados posteriormente.
+
 O exemplo de conexão usa `TrustServerCertificate=True` para facilitar o desenvolvimento local. Em produção, configure um certificado confiável e não use essa opção como substituto da validação de certificado.
 
 ## Endpoints
@@ -39,14 +41,14 @@ O `PUT` substitui todos os campos informados no exemplo correspondente. O preço
 `POST /api/busca` recebe uma pergunta sobre os produtos, por exemplo:
 
 ```json
-{ "pergunta": "Quais produtos custam acima de 50 reais?" }
+{ "pergunta": "Quais são as carnes que temos disponíveis?" }
 ```
 
-A OpenAI recebe somente a pergunta e a descrição da função de busca; ela interpreta os critérios, mas não recebe o catálogo nem executa SQL. A aplicação valida esses critérios e consulta o banco pelo repositório, retornando os produtos reais em `{ "produtos": [{ "id": 1, "nome": "...", "preco": 50.01, "quantidadeEstoque": 10, "categoriaId": 1, "categoria": "..." }] }`. Uma lista vazia significa que não houve correspondências.
+A OpenAI recebe a pergunta, os IDs e nomes das categorias atuais e a descrição da função de busca; ela interpreta os critérios, mas não recebe a lista de produtos nem executa SQL. A aplicação valida o ID escolhido e consulta o banco pelo repositório, retornando os produtos reais em `{ "produtos": [{ "id": 1, "nome": "...", "preco": 50.01, "quantidadeEstoque": 10, "categoriaId": 1, "categoria": "..." }] }`. Uma lista vazia significa que não houve correspondências.
 
-São suportados nome exato de categoria (sem diferenciar maiúsculas de minúsculas), comparação de preço (`>`, `>=`, `<`, `<=`, `=`) e produtos com maior quantidade em estoque, inclusive empates. Os critérios podem ser combinados; o maior estoque é calculado entre os produtos já filtrados. Por exemplo: "produtos da categoria Frutas", "produtos com valor acima de 50 reais" e "produtos com maior quantidade em estoque". Outros tipos de consulta não são suportados e retornam `422` quando a OpenAI os identificar como tal. A interpretação pode errar: confira se os resultados correspondem à pergunta.
+São suportados uma categoria, comparação de preço (`>`, `>=`, `<`, `<=`, `=`), somente produtos disponíveis (estoque maior que zero) e produtos com maior quantidade em estoque, inclusive empates. Os critérios podem ser combinados; o maior estoque é calculado entre os produtos já filtrados. Por exemplo: "carnes disponíveis", "produtos com valor acima de 50 reais" e "produtos com maior quantidade em estoque". A OpenAI é orientada a recusar consultas ambíguas, categorias sem correspondência segura e outros tipos de busca; nesses casos, a API retorna `422`. A interpretação pode errar: confira se os resultados correspondem à pergunta e se os produtos estão classificados corretamente.
 
-Não envie informações sensíveis na pergunta. Cada busca usa a API paga da OpenAI; a aplicação solicita que a resposta não seja armazenada pela API (`store: false`).
+Não inclua informações sensíveis na pergunta ou nos nomes das categorias. Cada busca usa a API paga da OpenAI; a aplicação solicita que a resposta não seja armazenada pela API (`store: false`).
 
 A URL padrão é `https://api.openai.com/v1/` e o modelo configurável é `gpt-4.1-mini`, definidos em `OpenAI:BaseUrl` e `OpenAI:Model`. Crie uma chave de API e configure-a fora do projeto antes de iniciar a aplicação, por exemplo, na mesma sessão do PowerShell:
 

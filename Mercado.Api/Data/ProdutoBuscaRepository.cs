@@ -4,23 +4,27 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Mercado.Api.Data;
 
-public sealed record CriteriosBusca(bool? Suportada, string? Categoria, string? OperadorPreco, decimal? Preco, bool? MaiorEstoque);
+public sealed record CriteriosBusca(int? CategoriaId, string? OperadorPreco, decimal? Preco, bool MaiorEstoque, bool SomenteDisponiveis);
 
 public interface IProdutoBuscaRepository
 {
+    Task<List<CategoriaResponse>> ListarCategoriasAsync(CancellationToken cancellationToken);
     Task<List<ProdutoBuscaResponse>> BuscarAsync(CriteriosBusca criterios, CancellationToken cancellationToken);
 }
 
 public sealed class ProdutoBuscaRepository(MercadoDbContext db) : IProdutoBuscaRepository
 {
+    public Task<List<CategoriaResponse>> ListarCategoriasAsync(CancellationToken cancellationToken) =>
+        db.Categorias.AsNoTracking().OrderBy(c => c.Id)
+            .Select(c => new CategoriaResponse(c.Id, c.Nome)).ToListAsync(cancellationToken);
+
     public async Task<List<ProdutoBuscaResponse>> BuscarAsync(CriteriosBusca criterios, CancellationToken cancellationToken)
     {
         IQueryable<Produto> consulta = db.Produtos.AsNoTracking();
-        if (criterios.Categoria is not null)
-        {
-            var categoria = criterios.Categoria.Trim().ToLowerInvariant();
-            consulta = consulta.Where(p => p.Categoria.Nome.ToLower() == categoria);
-        }
+        if (criterios.CategoriaId is int categoriaId)
+            consulta = consulta.Where(p => p.CategoriaId == categoriaId);
+        if (criterios.SomenteDisponiveis)
+            consulta = consulta.Where(p => p.QuantidadeEstoque > 0);
 
         if (criterios.Preco is decimal preco)
         {

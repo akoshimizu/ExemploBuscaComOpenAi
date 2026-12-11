@@ -29,31 +29,31 @@ public class MigrationsSqlServerTests
             await db.SaveChangesAsync();
             var repository = new ProdutoBuscaRepository(db);
 
-            var acima = await repository.BuscarAsync(new(true, null, "maior", 50m, false), default);
+            var acima = await repository.BuscarAsync(new(null, "maior", 50m, false, false), default);
             Assert.Equal(new[] { "Pera", "Queijo" }, acima.Select(p => p.Nome));
-            var categoria = await repository.BuscarAsync(new(true, "LATICÍNIOS", null, null, false), default);
+            var categoria = await repository.BuscarAsync(new(laticinios.Id, null, null, false, false), default);
             Assert.Equal("Queijo", Assert.Single(categoria).Nome);
-            var maior = await repository.BuscarAsync(new(true, null, null, null, true), default);
+            var maior = await repository.BuscarAsync(new(null, null, null, true, false), default);
             Assert.Equal(new[] { "Pera", "Queijo" }, maior.Select(p => p.Nome));
-            var filtrado = await repository.BuscarAsync(new(true, "Frutas", "maior", 50m, true), default);
+            var filtrado = await repository.BuscarAsync(new(frutas.Id, "maior", 50m, true, true), default);
             Assert.Equal("Pera", Assert.Single(filtrado).Nome);
-            var semResultado = await repository.BuscarAsync(new(true, "Inexistente", null, null, true), default);
+            var semResultado = await repository.BuscarAsync(new(999, null, null, true, true), default);
             Assert.Empty(semResultado);
-            var fracionario = await repository.BuscarAsync(new(true, null, "maior", 50.001m, false), default);
+            var fracionario = await repository.BuscarAsync(new(null, "maior", 50.001m, false, false), default);
             Assert.Equal(new[] { "Pera", "Queijo" }, fracionario.Select(p => p.Nome));
-            var menorFracionario = await repository.BuscarAsync(new(true, null, "menor", 50.001m, false), default);
+            var menorFracionario = await repository.BuscarAsync(new(null, "menor", 50.001m, false, false), default);
             Assert.Equal("Maçã", Assert.Single(menorFracionario).Nome);
-            var menorOuIgualFracionario = await repository.BuscarAsync(new(true, null, "menor_ou_igual", 50.001m, false), default);
+            var menorOuIgualFracionario = await repository.BuscarAsync(new(null, "menor_ou_igual", 50.001m, false, false), default);
             Assert.Equal("Maçã", Assert.Single(menorOuIgualFracionario).Nome);
-            var maiorOuIgualFracionario = await repository.BuscarAsync(new(true, null, "maior_ou_igual", 50.001m, false), default);
+            var maiorOuIgualFracionario = await repository.BuscarAsync(new(null, "maior_ou_igual", 50.001m, false, false), default);
             Assert.Equal(new[] { "Pera", "Queijo" }, maiorOuIgualFracionario.Select(p => p.Nome));
-            Assert.Empty(await repository.BuscarAsync(new(true, null, "igual", 50.001m, false), default));
-            Assert.Equal("Maçã", Assert.Single(await repository.BuscarAsync(new(true, null, "igual", 50m, false), default)).Nome);
-            var acimaDoMaximo = await repository.BuscarAsync(new(true, null, "maior", 10000000000m, false), default);
+            Assert.Empty(await repository.BuscarAsync(new(null, "igual", 50.001m, false, false), default));
+            Assert.Equal("Maçã", Assert.Single(await repository.BuscarAsync(new(null, "igual", 50m, false, false), default)).Nome);
+            var acimaDoMaximo = await repository.BuscarAsync(new(null, "maior", 10000000000m, false, false), default);
             Assert.Empty(acimaDoMaximo);
-            Assert.Equal(3, (await repository.BuscarAsync(new(true, null, "menor", 10000000000m, false), default)).Count);
-            Assert.Equal(3, (await repository.BuscarAsync(new(true, null, "maior", -1m, false), default)).Count);
-            Assert.Empty(await repository.BuscarAsync(new(true, null, "menor", -1m, false), default));
+            Assert.Equal(3, (await repository.BuscarAsync(new(null, "menor", 10000000000m, false, false), default)).Count);
+            Assert.Equal(3, (await repository.BuscarAsync(new(null, "maior", -1m, false, false), default)).Count);
+            Assert.Empty(await repository.BuscarAsync(new(null, "menor", -1m, false, false), default));
         }
         finally
         {
@@ -72,8 +72,10 @@ public class MigrationsSqlServerTests
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<MercadoDbContext>();
-                Assert.Equal(5, await db.Categorias.CountAsync());
+                Assert.Equal(7, await db.Categorias.CountAsync());
                 Assert.Equal(20, await db.Produtos.CountAsync());
+                Assert.Equal("Carnes", (await db.Produtos.Include(p => p.Categoria).SingleAsync(p => p.Nome == "Carne moída")).Categoria.Nome);
+                Assert.Equal("Ovos", (await db.Produtos.Include(p => p.Categoria).SingleAsync(p => p.Nome == "Ovos")).Categoria.Nome);
                 var produto = await db.Produtos.OrderBy(p => p.Id).FirstAsync();
                 produto.Nome = "Produto alterado";
                 db.Produtos.Remove(await db.Produtos.OrderByDescending(p => p.Id).FirstAsync());
@@ -85,10 +87,41 @@ public class MigrationsSqlServerTests
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<MercadoDbContext>();
-                Assert.Equal(5, await db.Categorias.CountAsync());
+                Assert.Equal(7, await db.Categorias.CountAsync());
                 Assert.Equal(19, await db.Produtos.CountAsync());
                 Assert.Equal("Produto alterado", (await db.Produtos.OrderBy(p => p.Id).FirstAsync()).Nome);
             }
+
+        }
+        finally
+        {
+            await ExcluirBancoDeTeste(connectionString);
+        }
+    }
+
+    [SqlServerFact]
+    public async Task SeparacaoPreservaProdutosAlteradosEAmbiguos()
+    {
+        var connectionString = CriarConnectionString();
+        try
+        {
+            await using var db = CriarContexto(connectionString);
+            var migrator = db.GetService<IMigrator>();
+            await migrator.MigrateAsync("20261209213112_PopularDadosIniciais");
+            var carne = await db.Produtos.Include(p => p.Categoria).SingleAsync(p => p.Nome == "Carne moída");
+            var categoriaOriginal = carne.CategoriaId;
+            carne.QuantidadeEstoque = 1;
+            db.Produtos.Add(new Produto { Nome = "Peito de frango", Preco = 19.90m, QuantidadeEstoque = 18, CategoriaId = categoriaOriginal });
+            await db.SaveChangesAsync();
+
+            await migrator.MigrateAsync();
+            db.ChangeTracker.Clear();
+            var carnes = await db.Produtos.Where(p => p.Nome == "Carne moída" || p.Nome == "Peito de frango").ToListAsync();
+            Assert.Equal(3, carnes.Count);
+            Assert.All(carnes, p => Assert.Equal(categoriaOriginal, p.CategoriaId));
+            Assert.Equal(1, carnes.Single(p => p.Nome == "Carne moída").QuantidadeEstoque);
+            var ovos = await db.Produtos.Include(p => p.Categoria).SingleAsync(p => p.Nome == "Ovos");
+            Assert.Equal("Ovos", ovos.Categoria.Nome);
         }
         finally
         {

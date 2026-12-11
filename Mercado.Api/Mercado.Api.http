@@ -35,5 +35,5 @@ POST {{Mercado_Api_HostAddress}}/api/busca
 Content-Type: application/json
 
 {
-  "pergunta": "Quais produtos custam acima de 50 reais?"
+  "pergunta": "Quais são as carnes que temos disponíveis?"
 }
