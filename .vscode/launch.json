@@ -1,0 +1,51 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        
+        {
+            "name": "C#: Launch Startup Project",
+            "type": "dotnet",
+            "request": "launch",
+            "__csdevkitLaunchStartupProject": true
+        },
+        {
+            "name": "C#: Mercado.Api.Tests",
+            "type": "dotnet",
+            "request": "launch",
+            "projectPath": "C:\\Users\\Anderson\\Desktop\\ExemploMcp\\Mercado.Api.Tests\\Mercado.Api.Tests.csproj",
+            "launchProfileName": "Mercado.Api.Tests",
+            "launchConfigurationId": "Mercado.Api.Tests"
+        },
+        {
+            "name": "C#: Mercado.Api [Default Configuration]",
+            "type": "dotnet",
+            "request": "launch",
+            "projectPath": "C:\\Users\\Anderson\\Desktop\\ExemploMcp\\Mercado.Api\\Mercado.Api.csproj"
+        },
+        {
+            "name": "C#: Mercado.Api [http]",
+            "type": "dotnet",
+            "request": "launch",
+            "projectPath": "C:\\Users\\Anderson\\Desktop\\ExemploMcp\\Mercado.Api\\Mercado.Api.csproj",
+            "launchProfileName": "http",
+            "launchConfigurationId": "http"
+        },
+        {
+            "name": "C#: Mercado.Api [https]",
+            "type": "dotnet",
+            "request": "launch",
+            "projectPath": "C:\\Users\\Anderson\\Desktop\\ExemploMcp\\Mercado.Api\\Mercado.Api.csproj",
+            "launchProfileName": "https",
+            "launchConfigurationId": "https"
+        },
+        {
+            "name": "C#: Debug Active File",
+            "type": "dotnet",
+            "request": "launch",
+            "projectPath": "${file}"
+        }
+    ]
+}

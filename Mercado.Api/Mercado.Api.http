@@ -1,0 +1,30 @@
+@Mercado_Api_HostAddress = http://localhost:5207
+
+GET {{Mercado_Api_HostAddress}}/api/categorias
+Accept: application/json
+
+###
+
+POST {{Mercado_Api_HostAddress}}/api/categorias
+Content-Type: application/json
+
+{
+  "nome": "Hortifruti"
+}
+
+###
+
+POST {{Mercado_Api_HostAddress}}/api/produtos
+Content-Type: application/json
+
+{
+  "nome": "Maca",
+  "preco": 4.50,
+  "quantidadeEstoque": 20,
+  "categoriaId": 1
+}
+
+###
+
+GET {{Mercado_Api_HostAddress}}/api/produtos
+Accept: application/json
