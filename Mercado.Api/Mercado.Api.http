@@ -28,3 +28,12 @@ Content-Type: application/json
 
 GET {{Mercado_Api_HostAddress}}/api/produtos
 Accept: application/json
+
+###
+
+POST {{Mercado_Api_HostAddress}}/api/busca
+Content-Type: application/json
+
+{
+  "pergunta": "Quais produtos custam acima de 50 reais?"
+}

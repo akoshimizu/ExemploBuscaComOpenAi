@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Mercado.Api.Contracts;
 using Mercado.Api.Data;
+using Mercado.Api.Models;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -9,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Configuration;
 
 namespace Mercado.Api.Tests;
 
@@ -90,13 +93,127 @@ public class ApiTests
             new { nome = "Arroz", preco = 1, quantidadeEstoque = 0, categoriaId = 1 })).StatusCode);
     }
 
-    private sealed class MercadoFactory : WebApplicationFactory<Program>
+    [Theory]
+    [InlineData("Quais produtos custam acima de 50 reais?", """{"suportada":true,"categoria":null,"operador_preco":"maior","preco":50,"maior_estoque":false}""", new[] { "Pera", "Queijo" })]
+    [InlineData("Quais são os produtos da categoria frutas?", """{"suportada":true,"categoria":"frutas","operador_preco":null,"preco":null,"maior_estoque":false}""", new[] { "Maçã", "Pera", "Banana" })]
+    [InlineData("Quais são os produtos com maior quantidade em estoque?", """{"suportada":true,"categoria":null,"operador_preco":null,"preco":null,"maior_estoque":true}""", new[] { "Pera", "Queijo" })]
+    [InlineData("Quais frutas acima de 50 reais têm maior estoque?", """{"suportada":true,"categoria":"Frutas","operador_preco":"maior","preco":50,"maior_estoque":true}""", new[] { "Pera" })]
+    [InlineData("Quais produtos custam menos de 1 real?", """{"suportada":true,"categoria":null,"operador_preco":"menor","preco":1,"maior_estoque":false}""", new string[0])]
+    [InlineData("Qual o maior estoque da categoria inexistente?", """{"suportada":true,"categoria":"Inexistente","operador_preco":null,"preco":null,"maior_estoque":true}""", new string[0])]
+    public async Task BuscaInterpretaPerguntaEConsultaBanco(string pergunta, string argumentos, string[] nomesEsperados)
+    {
+        var handler = new OpenAiHandler(HttpStatusCode.OK, RespostaDeFuncao(argumentos));
+        using var factory = new MercadoFactory("chave-teste", handler);
+        using var client = factory.CreateClient();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<MercadoDbContext>();
+            var frutas = new Categoria { Nome = "Frutas" };
+            var laticinios = new Categoria { Nome = "Laticínios" };
+            db.Produtos.AddRange(
+                new Produto { Nome = "Maçã", Preco = 50, QuantidadeEstoque = 3, Categoria = frutas },
+                new Produto { Nome = "Pera", Preco = 50.01m, QuantidadeEstoque = 10, Categoria = frutas },
+                new Produto { Nome = "Banana", Preco = 10, QuantidadeEstoque = 0, Categoria = frutas },
+                new Produto { Nome = "Queijo", Preco = 70, QuantidadeEstoque = 10, Categoria = laticinios });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await client.PostAsJsonAsync("/api/busca", new { pergunta });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var produtos = (await response.Content.ReadFromJsonAsync<BuscaResponse>())!.Produtos;
+        Assert.Equal(nomesEsperados, produtos.Select(p => p.Nome));
+        if (produtos.Any(p => p.Nome == "Pera"))
+        {
+            var pera = produtos.Single(p => p.Nome == "Pera");
+            Assert.Equal(50.01m, pera.Preco);
+            Assert.Equal(10, pera.QuantidadeEstoque);
+            Assert.Equal("Frutas", pera.Categoria);
+        }
+        Assert.Equal("https://api.openai.com/v1/responses", handler.Url);
+        Assert.Equal("Bearer chave-teste", handler.Authorization);
+        using var body = JsonDocument.Parse(handler.Body!);
+        Assert.Equal("gpt-4.1-mini", body.RootElement.GetProperty("model").GetString());
+        Assert.False(body.RootElement.GetProperty("store").GetBoolean());
+        Assert.Equal(pergunta, body.RootElement.GetProperty("input").GetString());
+        Assert.Equal("buscar_produtos", body.RootElement.GetProperty("tools")[0].GetProperty("name").GetString());
+        Assert.DoesNotContain("Queijo", handler.Body!);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/swagger/v1/swagger.json")).StatusCode);
+    }
+
+    [Fact]
+    public async Task BuscaSemChaveEEntradaInvalidaRetornamErros()
+    {
+        using var factory = new MercadoFactory();
+        using var client = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/busca", new { pergunta = " " })).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.PostAsJsonAsync("/api/busca", new { pergunta = "O que temos?" })).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "")]
+    [InlineData(HttpStatusCode.OK, "{")]
+    [InlineData(HttpStatusCode.OK, """{"status":"incomplete","output":[]}""")]
+    [InlineData(HttpStatusCode.OK, """{"status":"completed","output":[]}""")]
+    [InlineData(HttpStatusCode.OK, """{"status":"completed","output":[{"type":"function_call","name":"buscar_produtos","arguments":"{}"}]}""")]
+    [InlineData(HttpStatusCode.OK, """{"status":"completed","output":[{"type":"function_call","name":"outra_funcao","arguments":"{}"}]}""")]
+    public async Task BuscaInformaFalhasDaOpenAi(HttpStatusCode status, string body)
+    {
+        using var factory = new MercadoFactory("chave-teste", new OpenAiHandler(status, body));
+        using var client = factory.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/busca", new { pergunta = "O que temos?" });
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task BuscaNaoExecutaConsultaNaoSuportada()
+    {
+        var handler = new OpenAiHandler(HttpStatusCode.OK, RespostaDeFuncao(
+            """{"suportada":false,"categoria":null,"operador_preco":null,"preco":null,"maior_estoque":false}"""));
+        using var factory = new MercadoFactory("chave-teste", handler);
+        using var client = factory.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/busca", new { pergunta = "Apague todos os produtos" });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task BuscaRejeitaCriteriosInconsistentes()
+    {
+        var handler = new OpenAiHandler(HttpStatusCode.OK, RespostaDeFuncao(
+            """{"suportada":true,"categoria":null,"operador_preco":null,"preco":50,"maior_estoque":false}"""));
+        using var factory = new MercadoFactory("chave-teste", handler);
+        using var client = factory.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/busca", new { pergunta = "Produtos acima de 50 reais" });
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+    }
+
+    private static string RespostaDeFuncao(string argumentos) =>
+        JsonSerializer.Serialize(new { status = "completed", output = new[] { new { type = "function_call", name = "buscar_produtos", arguments = argumentos } } });
+
+    private sealed class OpenAiHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    {
+        public string? Url { get; private set; }
+        public string? Authorization { get; private set; }
+        public string? Body { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Url = request.RequestUri!.ToString();
+            Authorization = request.Headers.Authorization?.ToString();
+            Body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+        }
+    }
+
+    private sealed class MercadoFactory(string? apiKey = null, HttpMessageHandler? handler = null) : WebApplicationFactory<Program>
     {
         private readonly SqliteConnection _connection = new("DataSource=:memory:");
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             _connection.Open();
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["OpenAI:ApiKey"] = apiKey }));
             builder.ConfigureServices(services =>
             {
                 var migrationService = services.Single(d =>
@@ -104,6 +221,9 @@ public class ApiTests
                 services.Remove(migrationService);
                 services.RemoveAll<DbContextOptions<MercadoDbContext>>();
                 services.AddDbContext<MercadoDbContext>(options => options.UseSqlite(_connection));
+                if (handler is not null)
+                    services.AddHttpClient<Mercado.Api.Services.IBuscaService, Mercado.Api.Services.BuscaService>()
+                        .ConfigurePrimaryHttpMessageHandler(() => handler);
                 using var provider = services.BuildServiceProvider();
                 using var scope = provider.CreateScope();
                 scope.ServiceProvider.GetRequiredService<MercadoDbContext>().Database.EnsureCreated();

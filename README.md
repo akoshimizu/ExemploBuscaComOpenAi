@@ -34,6 +34,29 @@ Produto: `{ "nome": "Maçã", "preco": 4.50, "quantidadeEstoque": 20, "categoria
 
 O `PUT` substitui todos os campos informados no exemplo correspondente. O preço deve ser não negativo e ter no máximo duas casas decimais; o estoque é um inteiro não negativo. Produtos exigem uma categoria existente. Excluir uma categoria com produtos retorna `409 Conflict`. Não há histórico de movimentações de estoque nem integração MCP nesta etapa.
 
+## Busca com OpenAI
+
+`POST /api/busca` recebe uma pergunta sobre os produtos, por exemplo:
+
+```json
+{ "pergunta": "Quais produtos custam acima de 50 reais?" }
+```
+
+A OpenAI recebe somente a pergunta e a descrição da função de busca; ela interpreta os critérios, mas não recebe o catálogo nem executa SQL. A aplicação valida esses critérios e consulta o banco pelo repositório, retornando os produtos reais em `{ "produtos": [{ "id": 1, "nome": "...", "preco": 50.01, "quantidadeEstoque": 10, "categoriaId": 1, "categoria": "..." }] }`. Uma lista vazia significa que não houve correspondências.
+
+São suportados nome exato de categoria (sem diferenciar maiúsculas de minúsculas), comparação de preço (`>`, `>=`, `<`, `<=`, `=`) e produtos com maior quantidade em estoque, inclusive empates. Os critérios podem ser combinados; o maior estoque é calculado entre os produtos já filtrados. Por exemplo: "produtos da categoria Frutas", "produtos com valor acima de 50 reais" e "produtos com maior quantidade em estoque". Outros tipos de consulta não são suportados e retornam `422` quando a OpenAI os identificar como tal. A interpretação pode errar: confira se os resultados correspondem à pergunta.
+
+Não envie informações sensíveis na pergunta. Cada busca usa a API paga da OpenAI; a aplicação solicita que a resposta não seja armazenada pela API (`store: false`).
+
+A URL padrão é `https://api.openai.com/v1/` e o modelo configurável é `gpt-4.1-mini`, definidos em `OpenAI:BaseUrl` e `OpenAI:Model`. Crie uma chave de API e configure-a fora do projeto antes de iniciar a aplicação, por exemplo, na mesma sessão do PowerShell:
+
+```powershell
+$env:OpenAI__ApiKey = 'SUA_CHAVE_AQUI'
+dotnet run --project Mercado.Api --launch-profile http
+```
+
+Não versionar a chave. Sem ela, o CRUD continua funcionando e a busca retorna `503`. Falhas da OpenAI retornam `502` e tempo esgotado retorna `504`. O endpoint não possui autenticação nem limite de uso: mantenha-o apenas em ambiente local de estudo; antes de expô-lo, implemente proteção contra acesso e cobranças indevidas.
+
 ## Testes
 
 ```powershell
